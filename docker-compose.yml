@@ -1,0 +1,85 @@
+# ============================================================
+# CareerFit AI — Docker Compose
+# Services: postgres, api (FastAPI), frontend (Streamlit)
+# ============================================================
+
+services:
+
+  # ── PostgreSQL 18 ─────────────────────────────────────────
+  postgres:
+    image: postgres:18-alpine
+    container_name: careerfit_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-careerfit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-careerfit_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-careerfit_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-careerfit}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── FastAPI Backend ───────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+      target: production
+    container_name: careerfit_api
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    volumes:
+      - chroma_data:/app/data/chroma_db
+      - uploads_data:/app/uploads
+      - hf_cache:/app/.hf_cache
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-careerfit}:${POSTGRES_PASSWORD:-careerfit_secret}@postgres:5432/${POSTGRES_DB:-careerfit_db}
+      POSTGRES_HOST: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  # ── Streamlit Frontend ────────────────────────────────────
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.streamlit
+    container_name: careerfit_frontend
+    ports:
+      - "8501:8501"
+    environment:
+      API_BASE_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    driver: local
+  chroma_data:
+    driver: local
+  uploads_data:
+    driver: local
+  hf_cache:
+    driver: local
